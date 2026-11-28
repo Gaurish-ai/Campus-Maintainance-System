@@ -1,0 +1,70 @@
+{
+  "name": "Campus Maintenance - Complaint Intake and Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "campus-maintenance/report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d02ea092-1c29-43e9-a95b-7d01fa04f6a1",
+      "name": "Report Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "campus-maintenance-report"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body ?? $json;\nconst description = typeof body.description === 'string' ? body.description.trim() : '';\nconst location = typeof body.location_id === 'string' ? body.location_id.trim() : '';\nconst room = typeof body.room_or_area === 'string' ? body.room_or_area.trim() : '';\nconst locationType = typeof body.location_type === 'string' ? body.location_type.trim() : '';\nconst reporter = typeof body.reported_by === 'string' ? body.reported_by.trim() : 'Student';\nif (!description) { return [{ json: { ok: false, statusCode: 400, error: 'description is required' } }]; }\nconst text = description.toLowerCase();\nconst categories = { 'Fire System': ['fire','smoke','extinguisher','alarm'], 'Electricity': ['spark','electric','light','power','fan','socket','wire','burning smell'], 'Plumbing': ['water','leak','tap','pipe','flood','toilet','drain','flush'], 'HVAC/AC': ['ac','air conditioner','cooling','hvac'], 'IT/Network': ['wifi','wi-fi','internet','network','lan','router'], 'Carpentry': ['door','lock','window','hinge','desk','chair'], 'Housekeeping': ['garbage','dirty','clean','pest','spill'], 'Masonry': ['crack','plaster','tile','cement'], 'Paint': ['paint','peeling','putty'], 'Welder': ['welding','railing','metal'] };\nlet category = 'General Facilities'; let best = 0;\nfor (const [name, words] of Object.entries(categories)) { const score = words.reduce((n, word) => n + (text.includes(word) ? Math.max(1, word.length > 4 ? 2 : 1) : 0), 0); if (score > best) { best = score; category = name; } }\nconst safety = /spark|fire|smoke|burning smell|short circuit|emergency/.test(text);\nconst outage = /flood|burst|water supply stopped|cutoff|lift.{0,12}(stuck|trap)|stuck.{0,12}lift/.test(text);\nconst hvac = category === 'HVAC/AC';\nconst severity = safety || outage ? 5 : hvac ? 4 : 3;\nconst urgency = safety || outage ? 5 : hvac ? 4 : 3;\nconst criticality = safety || outage ? 5 : hvac ? 4 : 3;\nconst affected = locationType === 'Lecture Theatre' ? 120 : locationType === 'CSED' ? 60 : 4;\nconst score = Math.round((severity * .35 + urgency * .30 + criticality * .20 + Math.min(affected,100) / 100 * .15) * 10) / 10;\nconst priority = safety || outage || score >= 4.3 ? 5 : score >= 3.4 ? 4 : score >= 2.5 ? 3 : score >= 1.8 ? 2 : 1;\nconst title = description.replace(/[^a-z0-9 ]/gi,' ').trim().split(/\\s+/).slice(0,6).map(w => w[0]?.toUpperCase()+w.slice(1)).join(' ') || 'Maintenance Request';\nreturn [{ json: { ok: true, report: { description, location_id: location || null, location_type: locationType || null, room_or_area: room || null, reported_by: reporter, reported_at: new Date().toISOString() }, triage: { title, category, priority, priority_code: `P${priority}`, priority_score: score, is_safety_critical: safety || outage, reason: safety ? 'Potential immediate safety hazard; review urgently' : outage ? 'Major service interruption; review urgently' : hvac ? 'High operational disruption' : 'Standard maintenance triage' }, integration_note: 'Starter workflow: persist this result and perform duplicate matching in a connected backend or database.' } }];"
+      },
+      "id": "84c8bc43-e4ee-450e-b1f4-a72e0bba6771",
+      "name": "Validate and Triage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [ { "id": "2e3dd3cb-3f42-4403-843a-b5fb951450d7", "leftValue": "={{ $json.ok }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true", "singleValue": true } } ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2e2ea2fa-8f02-4964-a214-a2ba83ee7ca0",
+      "name": "Valid report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $json }}", "options": { "responseCode": 200 } },
+      "id": "4d61a5ab-e8d8-41c2-969b-11b9f09f2bf8",
+      "name": "Return triage",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 220]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { error: $json.error } }}", "options": { "responseCode": 400 } },
+      "id": "b525aa37-fb14-4666-bc68-75ea600986fd",
+      "name": "Return validation error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 380]
+    }
+  ],
+  "connections": {
+    "Report Webhook": { "main": [[{ "node": "Validate and Triage", "type": "main", "index": 0 }]] },
+    "Validate and Triage": { "main": [[{ "node": "Valid report?", "type": "main", "index": 0 }]] },
+    "Valid report?": { "main": [[{ "node": "Return triage", "type": "main", "index": 0 }], [{ "node": "Return validation error", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "versionId": "9b9ea29f-5f5f-4685-ae7b-df5fdfe67c11",
+  "meta": { "templateCredsSetupCompleted": true },
+  "tags": []
+}

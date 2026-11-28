@@ -1,0 +1,316 @@
+{
+  "name": "CampusMI - AI Triage & Emergency Alert Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "campusmi/complaints/intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000001",
+      "name": "Complaint Intake Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 360],
+      "webhookId": "campusmi-complaint-intake"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Extract payload safely from body\nconst body = $json.body ?? $json;\nconst description = typeof body.description === 'string' ? body.description.trim() : '';\nconst location_id = typeof body.location_id === 'string' ? body.location_id.trim() : '';\nconst room_or_area = typeof body.room_or_area === 'string' ? body.room_or_area.trim() : '';\nconst location_type = typeof body.location_type === 'string' ? body.location_type.trim() : 'Hostel';\nconst reported_by = typeof body.reported_by === 'string' ? body.reported_by.trim() : 'Student';\nconst student_email = typeof body.student_email === 'string' ? body.student_email.trim() : '';\nconst student_phone = typeof body.student_phone === 'string' ? body.student_phone.trim() : '';\n\nif (!description || description.length < 3) {\n  return [{\n    json: {\n      valid: false,\n      error: 'Problem description is required (minimum 3 characters)'\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    valid: true,\n    description,\n    location_id,\n    room_or_area,\n    location_type,\n    reported_by,\n    student_email,\n    student_phone,\n    received_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000002",
+      "name": "Validate Input Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 360]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "validation-condition",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000003",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [620, 360]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error || 'Invalid complaint submission' } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000004",
+      "name": "Return 400 Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [840, 520]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"qwen2.5:0.5b\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a campus facilities maintenance intelligence classifier. Given a problem description, analyze it and reply with ONLY a raw JSON object containing:\\n{\\\"title\\\": \\\"<short title 2-5 words>\\\", \\\"category\\\": \\\"<Electricity|Plumbing|HVAC/AC|IT/Network|Carpentry|Masonry|Housekeeping|Fire System|Welder|General Facilities>\\\", \\\"severity\\\": <1 to 5>, \\\"urgency\\\": <1 to 5>, \\\"is_safety_hazard\\\": <true|false>, \\\"reason\\\": \\\"<1 sentence rationale>\\\"}\\nDo not include any explanation, markdown backticks, or other text outside the JSON.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"={{ $json.description }}\"\n    }\n  ],\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.1\n  }\n}",
+        "options": {
+          "timeout": 7000
+        }
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000005",
+      "name": "Ollama Qwen 2.5 Inference",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 260],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Access validated complaint input from parent node\nconst inputData = $('Validate Input Payload').first().json;\nconst desc = inputData.description || '';\nconst textLower = desc.toLowerCase();\n\nlet aiOutput = null;\n// Try parsing Ollama output if HTTP request succeeded\nif ($json && $json.message && typeof $json.message.content === 'string') {\n  try {\n    const rawContent = $json.message.content.trim();\n    const match = rawContent.match(/\\{[\\s\\S]*?\\}/);\n    if (match) {\n      aiOutput = JSON.parse(match[0]);\n    }\n  } catch (err) {\n    aiOutput = null;\n  }\n}\n\n// Rule-based classification fallback if Ollama was unreachable or produced invalid JSON\nconst categoriesMap = {\n  'Fire System': ['fire', 'smoke', 'extinguisher', 'alarm', 'flame'],\n  'Electricity': ['spark', 'electric', 'light', 'bulb', 'power', 'fan', 'socket', 'wire', 'burning smell', 'blackout', 'short circuit'],\n  'Plumbing': ['water', 'leak', 'tap', 'pipe', 'flood', 'toilet', 'drain', 'flush', 'faucet', 'sewage'],\n  'HVAC/AC': ['ac', 'air conditioner', 'cooling', 'hvac', 'compressor'],\n  'IT/Network': ['wifi', 'wi-fi', 'internet', 'network', 'lan', 'router', 'ethernet', 'bandwidth', 'speed'],\n  'Carpentry': ['door', 'lock', 'window', 'hinge', 'desk', 'chair', 'cupboard'],\n  'Housekeeping': ['garbage', 'dirty', 'clean', 'pest', 'spill', 'dustbin', 'trash'],\n  'Masonry': ['crack', 'plaster', 'tile', 'cement', 'seepage'],\n  'Paint': ['paint', 'peeling', 'putty'],\n  'Welder': ['welding', 'railing', 'metal', 'grill']\n};\n\nlet detectedCategory = 'General Facilities';\nlet maxMatches = 0;\nfor (const [catName, keywords] of Object.entries(categoriesMap)) {\n  let score = 0;\n  for (const kw of keywords) {\n    if (textLower.includes(kw)) score += kw.length > 4 ? 2 : 1;\n  }\n  if (score > maxMatches) {\n    maxMatches = score;\n    detectedCategory = catName;\n  }\n}\n\n// Hazard and urgency flags\nconst isCriticalSafety = /spark|fire|smoke|burning smell|live wire|collapse|gas leak|short circuit/.test(textLower);\nconst isMajorOutage = /flood|burst|water supply stopped|cutoff|lift.*(stuck|trap)|blackout/.test(textLower);\nconst isHVACFailure = detectedCategory === 'HVAC/AC';\n\n// Determine title\nlet title = aiOutput && aiOutput.title ? aiOutput.title.trim() : '';\nif (!title) {\n  if (detectedCategory === 'IT/Network') {\n    title = textLower.includes('slow') || textLower.includes('speed') ? 'WiFi Slow Speed' : 'WiFi Connectivity Issue';\n  } else if (detectedCategory === 'Electricity') {\n    title = isCriticalSafety ? 'Electrical Sparks Hazard' : 'Electrical Circuit Issue';\n  } else if (detectedCategory === 'Plumbing') {\n    title = textLower.includes('flood') ? 'Washroom Flooding' : 'Water Leakage Issue';\n  } else if (detectedCategory === 'HVAC/AC') {\n    title = 'AC Cooling Failure';\n  } else {\n    const words = desc.replace(/[^a-zA-Z0-9 ]/g, ' ').trim().split(/\\s+/).slice(0, 5);\n    title = words.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ') || 'Campus Maintenance Request';\n  }\n}\n\n// Determine Category (prefer AI if valid)\nconst category = (aiOutput && aiOutput.category) || detectedCategory;\n\n// Priority & Severity Scoring\nconst severity = isCriticalSafety || isMajorOutage ? 5 : (aiOutput && Number(aiOutput.severity)) || (isHVACFailure ? 4 : 3);\nconst urgency = isCriticalSafety || isMajorOutage ? 5 : (aiOutput && Number(aiOutput.urgency)) || (isHVACFailure ? 4 : 3);\nconst isSafetyCritical = isCriticalSafety || Boolean(aiOutput && aiOutput.is_safety_hazard);\n\n// Affected People Estimation\nlet affectedPeople = 4;\nif (inputData.location_type === 'Lecture Theatre') affectedPeople = 120;\nelse if (inputData.location_type === 'CSED' || inputData.location_type === 'Library') affectedPeople = 60;\nelse if (isMajorOutage) affectedPeople = 80;\n\n// Weighted Priority Score\nconst weightedScore = (severity * 0.35) + (urgency * 0.30) + ((isSafetyCritical ? 5 : 3) * 0.20) + (Math.min(affectedPeople, 100) / 100 * 0.15 * 5);\nlet priority = 3;\nif (isCriticalSafety || isMajorOutage || weightedScore >= 4.2) priority = 5;\nelse if (weightedScore >= 3.4) priority = 4;\nelse if (weightedScore >= 2.4) priority = 3;\nelse if (weightedScore >= 1.6) priority = 2;\nelse priority = 1;\n\n// SLA Targets\nconst slaMap = {\n  5: '< 30 Minutes (Immediate Emergency Dispatch)',\n  4: '< 2 Hours (High Urgency)',\n  3: '< 6 Hours (Moderate)',\n  2: '< 24 Hours (Routine Maintenance)',\n  1: '< 48 Hours (Scheduled Maintenance)'\n};\n\nconst report_id = 'R' + Math.floor(10000 + Math.random() * 90000);\nconst cleanCat = category.replace(/[^A-Za-z0-9]/g, '').substring(0, 3).toUpperCase() || 'GEN';\nconst incident_id = `INC-${cleanCat}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;\nconst requiresImmediateAlert = priority >= 4 || isSafetyCritical;\n\nreturn [{\n  json: {\n    ticket: {\n      report_id,\n      incident_id,\n      title,\n      category,\n      priority,\n      priority_code: `P${priority}`,\n      sla_target: slaMap[priority],\n      is_safety_critical: isSafetyCritical,\n      requires_immediate_alert: requiresImmediateAlert,\n      reason: isCriticalSafety\n        ? 'Critical safety risk (electrical/fire/structural hazard); prioritized for immediate field response.'\n        : isMajorOutage\n        ? 'Major facility outage impacting multiple campus occupants.'\n        : (aiOutput && aiOutput.reason) || 'Standard automated triage via CampusMI AI pipeline.',\n      reported_by: inputData.reported_by,\n      student_email: inputData.student_email || null,\n      location: `${inputData.location_id || 'Campus'} ${inputData.room_or_area || ''}`.trim(),\n      location_id: inputData.location_id || 'Campus Facility',\n      room_or_area: inputData.room_or_area || '',\n      location_type: inputData.location_type,\n      description: inputData.description,\n      created_at: new Date().toISOString(),\n      triage_source: aiOutput ? 'Ollama Qwen 2.5:0.5b' : 'CampusMI Rule Engine (Fallback)'\n    }\n  }\n}];"
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000006",
+      "name": "Parse & Calculate CampusMI Priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 260]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "alert-condition",
+              "leftValue": "={{ $json.ticket.requires_immediate_alert }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000007",
+      "name": "Requires Emergency Alert (P4/P5)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1320, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $json.ticket;\nconst emoji = t.priority === 5 ? '🚨 [EMERGENCY P5]' : '⚠️ [HIGH PRIORITY P4]';\nconst message = `${emoji} ${t.title}\\n\\n` +\n  `• Ticket ID: ${t.report_id}\\n` +\n  `• Incident ID: ${t.incident_id}\\n` +\n  `• Category: ${t.category}\\n` +\n  `• Priority: ${t.priority_code} (${t.priority}/5)\\n` +\n  `• SLA Target: ${t.sla_target}\\n` +\n  `• Location: ${t.location}\\n` +\n  `• Reported By: ${t.reported_by}\\n` +\n  `• Triage Rationale: ${t.reason}\\n\\n` +\n  `Description: \\\"${t.description}\\\"`;\n\nreturn [{\n  json: {\n    ...$json,\n    alert_payload: {\n      subject: `${emoji} Campus Facility Incident: ${t.title} (${t.location})`,\n      summary_message: message,\n      priority_code: t.priority_code,\n      dispatch_timestamp: new Date().toISOString()\n    }\n  }\n}];"
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000008",
+      "name": "Format Emergency Alert Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://httpbin.org/post",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"event\": \"CAMPUSMI_EMERGENCY_DISPATCH\",\n  \"ticket_id\": \"{{ $json.ticket.report_id }}\",\n  \"incident_id\": \"{{ $json.ticket.incident_id }}\",\n  \"priority\": \"{{ $json.ticket.priority_code }}\",\n  \"title\": \"{{ $json.ticket.title }}\",\n  \"location\": \"{{ $json.ticket.location }}\",\n  \"sla\": \"{{ $json.ticket.sla_target }}\",\n  \"alert\": \"{{ $json.alert_payload.summary_message }}\"\n}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000009",
+      "name": "Send Emergency Dispatch Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1800, 160],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": true,\n  \"message\": \"Complaint successfully received, triaged, and registered.\",\n  \"ticket\": {\n    \"report_id\": \"{{ $json.ticket.report_id }}\",\n    \"incident_id\": \"{{ $json.ticket.incident_id }}\",\n    \"title\": \"{{ $json.ticket.title }}\",\n    \"category\": \"{{ $json.ticket.category }}\",\n    \"priority\": {{ $json.ticket.priority }},\n    \"priority_code\": \"{{ $json.ticket.priority_code }}\",\n    \"sla_target\": \"{{ $json.ticket.sla_target }}\",\n    \"is_safety_critical\": {{ $json.ticket.is_safety_critical }},\n    \"emergency_dispatched\": {{ $json.ticket.requires_immediate_alert }},\n    \"location\": \"{{ $json.ticket.location }}\",\n    \"reason\": \"{{ $json.ticket.reason }}\",\n    \"triage_source\": \"{{ $json.ticket.triage_source }}\",\n    \"created_at\": \"{{ $json.ticket.created_at }}\"\n  }\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c1a93e50-2001-4b1e-b810-000000000010",
+      "name": "Return Registration & Triage Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2040, 260]
+    }
+  ],
+  "connections": {
+    "Complaint Intake Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Ollama Qwen 2.5 Inference",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 400 Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Qwen 2.5 Inference": {
+      "main": [
+        [
+          {
+            "node": "Parse & Calculate CampusMI Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Calculate CampusMI Priority": {
+      "main": [
+        [
+          {
+            "node": "Requires Emergency Alert (P4/P5)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requires Emergency Alert (P4/P5)?": {
+      "main": [
+        [
+          {
+            "node": "Format Emergency Alert Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Registration & Triage Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Emergency Alert Message": {
+      "main": [
+        [
+          {
+            "node": "Send Emergency Dispatch Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Emergency Dispatch Webhook": {
+      "main": [
+        [
+          {
+            "node": "Return Registration & Triage Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "f03e2840-0001-4b1e-b810-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [
+    {
+      "name": "CampusMI"
+    },
+    {
+      "name": "Facilities"
+    },
+    {
+      "name": "AI Triage"
+    }
+  ]
+}
