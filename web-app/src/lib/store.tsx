@@ -125,18 +125,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const savedRole = localStorage.getItem('campusmi_user_role');
         if (savedRole) {
           const matched = INITIAL_USERS.find(u => u.role === savedRole);
-          if (matched) setCurrentUser(matched);
+          if (matched && matched.role !== 'admin') setCurrentUser(matched);
         }
       } catch {
         // Browser persistence is optional.
       }
 
       try {
-        const response = await fetch('/api/state');
-        const payload = await response.json();
+        const hasAdminSession = document.cookie.split('; ').some((cookie) => cookie.startsWith('campusmi_admin_session_hint='));
+        const response = hasAdminSession ? await fetch('/api/state') : null;
+        const payload = response ? await response.json() : null;
         const sharedState = payload?.state;
 
-        if (!cancelled && response.ok && sharedState) {
+        if (!cancelled && response?.ok && sharedState) {
           if (Array.isArray(sharedState.complaints)) setComplaints(sharedState.complaints);
           if (Array.isArray(sharedState.incidents)) setIncidents(sharedState.incidents);
           if (Array.isArray(sharedState.assets)) setAssets(sharedState.assets);
@@ -189,6 +190,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       triageMode,
     };
 
+    if (!document.cookie.split('; ').some((cookie) => cookie.startsWith('campusmi_admin_session_hint='))) return;
+
     void fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -214,6 +217,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setCurrentUserRole = (role: UserRole) => {
+    if (role === 'admin') {
+      window.location.assign('/admin');
+      return;
+    }
     const matched = INITIAL_USERS.find((u) => u.role === role) || {
       user_id: `usr-${role}-custom`,
       name: `${role.toUpperCase()} User`,

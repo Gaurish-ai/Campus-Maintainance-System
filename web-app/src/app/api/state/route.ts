@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isAdminAuthenticated } from '@/lib/admin-auth';
 import { ensureApplicationStateTable, getDatabase } from '@/lib/database';
 import {
   INITIAL_ASSETS,
@@ -32,6 +33,10 @@ function isValidState(value: unknown): value is Record<string, unknown> {
 }
 
 export async function GET() {
+  if (!(await isAdminAuthenticated())) {
+    return NextResponse.json({ error: 'Admin authentication required.' }, { status: 401 });
+  }
+
   const sql = getDatabase();
 
   if (!sql) {
@@ -65,6 +70,10 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  if (!(await isAdminAuthenticated())) {
+    return NextResponse.json({ error: 'Admin authentication required.' }, { status: 401 });
+  }
+
   const sql = getDatabase();
 
   if (!sql) {

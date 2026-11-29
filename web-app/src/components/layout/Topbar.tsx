@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useApp } from '@/lib/store';
 import { UserRole } from '@/lib/types';
-import { Search, ChevronDown, CheckCircle } from 'lucide-react';
+import { Search, ChevronDown, CheckCircle, LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 export function Topbar() {
@@ -22,8 +22,7 @@ export function Topbar() {
 
   const roles: { role: UserRole; title: string }[] = [
     { role: 'student', title: 'Student' },
-    { role: 'technician', title: 'Technician' },
-    { role: 'admin', title: 'Admin' }
+    { role: 'technician', title: 'Technician' }
   ];
 
   return (
@@ -88,6 +87,7 @@ export function Topbar() {
                   </button>
                 );
               })}
+              <button type="button" onClick={async () => { await fetch('/api/admin-logout', { method: 'POST' }); window.location.assign('/'); }} className="w-full text-left px-2 py-1.5 rounded text-xs text-red-300 hover:bg-zinc-800 flex items-center gap-2"><LogOut className="w-3.5 h-3.5" />Admin sign out</button>
             </div>
           )}
         </div>

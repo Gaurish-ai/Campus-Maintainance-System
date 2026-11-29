@@ -34,13 +34,6 @@ export default function LandingPage() {
       desc: 'Focused workspace: view assigned work orders, update job status, and execute P5/P4 priority repairs.',
       link: '/incidents',
       icon: Wrench,
-    },
-    {
-      role: 'admin',
-      title: 'Campus Admin',
-      desc: 'Full command center: operational dashboard, predictive asset health, priority queue, and analytics.',
-      link: '/dashboard',
-      icon: BarChart3,
     }
   ];
 
@@ -155,7 +148,7 @@ export default function LandingPage() {
       {/* Role Selection */}
       <div className="space-y-4">
         <h2 className="text-lg font-bold text-white">Select Experience</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {roleProfiles.map((p) => {
             const Icon = p.icon;
             return (
@@ -183,6 +176,7 @@ export default function LandingPage() {
             );
           })}
         </div>
+        <Link href="/admin" className="inline-flex text-xs text-zinc-500 hover:text-zinc-300">Admin sign in</Link>
       </div>
     </div>
   );
