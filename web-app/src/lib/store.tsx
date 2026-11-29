@@ -104,43 +104,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [isHydrated, setIsHydrated] = useState(false);
 
-  // Restore state from localStorage on first mount
+  // Restore local state first, then prefer the shared Postgres-backed state when available.
   useEffect(() => {
-    try {
-      const savedComplaints = localStorage.getItem('campusmi_complaints');
-      if (savedComplaints) {
-        const parsed = JSON.parse(savedComplaints);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const sanitized = parsed.map((c: Complaint) => ({
-            ...c,
-            incident_id: c.incident_id ? c.incident_id.replace(/\//g, '-') : c.incident_id
-          }));
-          setComplaints(sanitized);
+    let cancelled = false;
+
+    const hydrate = async () => {
+      try {
+        const savedComplaints = localStorage.getItem('campusmi_complaints');
+        if (savedComplaints) {
+          const parsed = JSON.parse(savedComplaints);
+          if (Array.isArray(parsed) && parsed.length > 0) setComplaints(parsed);
         }
+
+        const savedIncidents = localStorage.getItem('campusmi_incidents');
+        if (savedIncidents) {
+          const parsed = JSON.parse(savedIncidents);
+          if (Array.isArray(parsed) && parsed.length > 0) setIncidents(parsed);
+        }
+
+        const savedRole = localStorage.getItem('campusmi_user_role');
+        if (savedRole) {
+          const matched = INITIAL_USERS.find(u => u.role === savedRole);
+          if (matched) setCurrentUser(matched);
+        }
+      } catch {
+        // Browser persistence is optional.
       }
 
-      const savedIncidents = localStorage.getItem('campusmi_incidents');
-      if (savedIncidents) {
-        const parsed = JSON.parse(savedIncidents);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const sanitized = parsed.map((inc: Incident) => ({
-            ...inc,
-            incident_id: inc.incident_id ? inc.incident_id.replace(/\//g, '-') : inc.incident_id
-          }));
-          setIncidents(sanitized);
-        }
-      }
+      try {
+        const response = await fetch('/api/state');
+        const payload = await response.json();
+        const sharedState = payload?.state;
 
-      const savedRole = localStorage.getItem('campusmi_user_role');
-      if (savedRole) {
-        const matched = INITIAL_USERS.find(u => u.role === savedRole);
-        if (matched) setCurrentUser(matched);
+        if (!cancelled && response.ok && sharedState) {
+          if (Array.isArray(sharedState.complaints)) setComplaints(sharedState.complaints);
+          if (Array.isArray(sharedState.incidents)) setIncidents(sharedState.incidents);
+          if (Array.isArray(sharedState.assets)) setAssets(sharedState.assets);
+          if (Array.isArray(sharedState.optimizationItems)) setOptimizationItems(sharedState.optimizationItems);
+          if (sharedState.constraints) setConstraints(sharedState.constraints);
+          if (sharedState.triageMode === 'AI_PRIORITY' || sharedState.triageMode === 'FCFS') {
+            setTriageMode(sharedState.triageMode);
+          }
+        }
+      } catch {
+        // The app remains usable when the shared database is temporarily unavailable.
+      } finally {
+        if (!cancelled) setIsHydrated(true);
       }
-    } catch {
-      // Ignore errors if localStorage not available
-    } finally {
-      setIsHydrated(true);
-    }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Save complaints to localStorage
@@ -158,6 +174,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('campusmi_incidents', JSON.stringify(incidents));
     } catch {}
   }, [incidents, isHydrated]);
+
+  // Persist the shared operational state to Postgres. Browser storage remains a local fallback.
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    const controller = new AbortController();
+    const state = {
+      complaints,
+      incidents,
+      assets,
+      optimizationItems,
+      constraints,
+      triageMode,
+    };
+
+    void fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state),
+      signal: controller.signal,
+    }).catch(() => {
+      // The local browser copy is retained if the database request cannot complete.
+    });
+
+    return () => controller.abort();
+  }, [assets, complaints, constraints, incidents, isHydrated, optimizationItems, triageMode]);
 
   const addToast = (toast: Omit<ToastMessage, 'id'>) => {
     const id = Math.random().toString(36).substring(2, 9);
