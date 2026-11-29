@@ -32,6 +32,6 @@ Open **Analytics** (`/analytics`) to inspect category distribution, location hot
 
 ## 7. Troubleshooting and local setup
 
-Records are saved in browser `localStorage`, not a shared server database. Reload the same browser to retain its records; clearing site data can remove them. Different browsers need not show the same data. If the chatbot is unavailable, use the report form and verify the registry. For real emergencies contact campus safety or maintenance directly.
+Records are saved to the shared Neon Postgres database and are available in other browsers after refresh. Browser `localStorage` is retained only as an offline fallback. The prototype does not yet have user authentication, so do not submit sensitive personal information. If the chatbot is unavailable, use the report form and verify the registry. For real emergencies contact campus safety or maintenance directly.
 
 For local installation and Gemini configuration, see the [installation guide](installation.md). For developers, see the [API reference](api-reference.md).
