@@ -1,9 +1,28 @@
 import { NextResponse } from 'next/server';
 import { ensureApplicationStateTable, getDatabase } from '@/lib/database';
+import {
+  INITIAL_ASSETS,
+  INITIAL_COMPLAINTS,
+  INITIAL_INCIDENTS,
+  INITIAL_OPTIMIZATION_RECOMMENDATIONS,
+} from '@/lib/mock-data/benchmark-data';
 
 export const dynamic = 'force-dynamic';
 
 const STATE_KEY = 'shared-campus-state';
+const INITIAL_STATE = {
+  complaints: INITIAL_COMPLAINTS,
+  incidents: INITIAL_INCIDENTS,
+  assets: INITIAL_ASSETS,
+  optimizationItems: INITIAL_OPTIMIZATION_RECOMMENDATIONS,
+  constraints: {
+    available_technicians: 6,
+    available_labor_hours: 240,
+    total_budget: 75000,
+    target_safety_coverage: 95,
+  },
+  triageMode: 'AI_PRIORITY',
+};
 
 function isValidState(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -24,10 +43,19 @@ export async function GET() {
     const rows = await sql`SELECT data, updated_at FROM campusmi_application_state WHERE state_key = ${STATE_KEY}`;
     const record = rows[0];
 
+    if (!record) {
+      const serializedState = JSON.stringify(INITIAL_STATE);
+      await sql`
+        INSERT INTO campusmi_application_state (state_key, data, updated_at)
+        VALUES (${STATE_KEY}, ${serializedState}::jsonb, NOW())
+        ON CONFLICT (state_key) DO NOTHING
+      `;
+    }
+
     return NextResponse.json({
       success: true,
       configured: true,
-      state: record?.data ?? null,
+      state: record?.data ?? INITIAL_STATE,
       updatedAt: record?.updated_at ?? null,
     });
   } catch (error) {
